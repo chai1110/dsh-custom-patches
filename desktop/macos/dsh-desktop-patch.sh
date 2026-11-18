@@ -16,8 +16,10 @@
 #   3. 用仓库里 patches/ 下的 9 个 .patch 打补丁（-N -F 0 -p1，零 fuzz）
 #   4. 外科式改写 asar：只替换这 9 个条目，其余条目逐字节不变
 #   5. 逐条目校验改写结果 + 功能标记核对
-#   6. ad-hoc 重签名（保留 hardened runtime、原 entitlements，
-#      并显式嵌入官方 designated requirement）+ 去 quarantine
+#   6. 重签名（保留 hardened runtime、原 entitlements）+ 去 quarantine
+#      优先用本机自签证书「DSH Local Code Signing」：DR = identifier + certificate root，
+#      不含 cdhash，重签不变 ⇒ macOS TCC 能长期复用已授予的隐私权限（不再反复弹窗）
+#      无证书时回退 ad-hoc，并显式嵌入官方 designated requirement
 #
 # ───────────────────────────────── 用法 ─────────────────────────────────
 #   bash desktop/macos/dsh-desktop-patch.sh [源app] [目标app]
@@ -27,10 +29,15 @@
 # ───────────────────────────────── 注意 ─────────────────────────────────
 #   * 桌面版走 nightly 自动更新（app-update.yml → download.deepseek.com/dsh-desk/...），
 #     官方包每次更新后需对本脚本重新执行一次。`bash check-update.sh` 会检测这件事。
-#   * ⚠️ 重签必须显式写入官方 designated requirement（见
-#     official-designated-requirement.txt）。否则 ad-hoc 签名把 DR 退化成 cdhash，
-#     Squirrel 拿当前运行 app 的 DR 去验下载的官方包必然不匹配，自动更新会一直报
-#     「code failed to satisfy specified code requirement(s)」而装不上。
+#   * ⭐ 签名方式决定 macOS 隐私权限是否持久：
+#     - 用自签证书（推荐）：DR 稳定，TCC 匹配得上，授权一次长期有效；
+#       代价是 Squirrel 自动更新会拒绝官方包（自签 DR 验不了官方签名）。
+#     - 回退 ad-hoc + 官方 DR：能放行自动更新，但当前 ad-hoc 进程满足不了那条
+#       官方 DR（anchor apple generic 需要真 Apple 证书），TCC 每次启动都判成
+#       新 app，表现为「明明勾了完全磁盘访问还是反复弹窗」。
+#     - 回退 ad-hoc 且不写 DR：DR 退化成 cdhash，TCC 能匹配但每次重签就失效，
+#       且 Squirrel 会报「code failed to satisfy specified code requirement(s)」。
+#     设置 DSH_SIGN_IDENTITY=<证书名> 可显式指定身份。
 #   * 补丁是「按版本适配」的：官方升到新版本后，若 patch 不再零 fuzz 应用，
 #     需先按 ADAPTING.md 更新 patches/。
 #   * 打完补丁的副本与官方版**共用同一个 user-data 目录**，二者不能同时运行
@@ -73,9 +80,41 @@ sign_app() {
   local app="$1" work="$2"
   local ent="$work/entitlements.plist"
   local dr="$work/designated-requirement.txt"
+  local identity="${DSH_SIGN_IDENTITY:-}"
   local dr_file
   # 用脚本开头求好的绝对路径：sign_app 在末尾执行时 cwd 可能已变。
   dr_file="$REPO/desktop/macos/official-designated-requirement.txt"
+
+  # ── 首选：本机自签代码签名证书 ──
+  # 用固定证书签名时，codesign 自动生成的 DR 是
+  #   identifier "com.deepseek.dsh" and certificate root = H"<证书哈希>"
+  # 不含 cdhash，所以**每次重签 DR 都不变**。macOS 的 TCC 靠 DR 匹配授权记录，
+  # DR 稳定 ⇒ 你授权过一次「完全磁盘访问 / 文稿文件夹」后不会再反复弹窗。
+  # （ad-hoc 签名的 DR 要么是 cdhash，要么是满足不了的官方 DR，两者都会让 TCC
+  #   每次把 app 当新面孔，表现为「明明勾了 full access 还是弹」。）
+  if [ -z "$identity" ]; then
+    if security find-identity -v -p codesigning 2>/dev/null | grep -q "DSH Local Code Signing"; then
+      identity="DSH Local Code Signing"
+    fi
+  fi
+  if [ -n "$identity" ]; then
+    codesign -d --entitlements :- "$app" > "$ent" 2>/dev/null || true
+    say "  ${GREEN}签名身份: $identity${NC}（DR 稳定，TCC 隐私授权可长期复用）"
+    if [ -s "$ent" ]; then
+      codesign --force --sign "$identity" --options runtime --entitlements "$ent" "$app"
+    else
+      say "  ${YELLOW}未取到 entitlements，按无 entitlements 重签${NC}"
+      codesign --force --sign "$identity" --options runtime "$app"
+    fi
+    xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
+    say "  designated requirement: $(codesign -d -r- "$app" 2>/dev/null | tail -1)"
+    codesign --verify --verbose=2 "$app" 2>&1 | tail -2 || true
+    return 0
+  fi
+
+  # ── 回退：无自签证书时 ad-hoc + 官方 DR ──
+  # 这样能放行 Squirrel 自动更新，代价是 TCC 每次启动都会重新弹权限。
+  say "  ${YELLOW}未找到自签证书，回退 ad-hoc 签名（TCC 授权不会持久）${NC}"
   # 优先从源 app（官方原版）提取 DR；若源已是补丁版（DR 是 cdhash），
   # 退回仓库内的固定文件，绝不把 cdhash 又写回新签名。
   if [ -n "${SRC_APP:-}" ] && [ -d "$SRC_APP" ]; then

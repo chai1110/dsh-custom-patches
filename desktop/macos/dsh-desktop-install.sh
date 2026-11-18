@@ -25,8 +25,8 @@
 #
 # ───────────────────────────────── 注意 ─────────────────────────────────
 #   * 运行前请**完全退出** DeepSeek Harness（单实例锁 + 正在运行的 asar 无法被替换）
-#   * 换位后 app 的签名是 ad-hoc 的，macOS 可能要求重新授权
-#     辅助功能 / 屏幕录制 / 完全磁盘访问（签名变了，TCC 记录会失效）
+#   * 换位后签名会变：用自签证书时 DR 稳定，TCC 已授予的权限可继续复用；
+#     ad-hoc 签名时每次都要重新授权辅助功能 / 屏幕录制 / 完全磁盘访问
 #   * 官方 nightly 自动更新仍会覆盖 app.asar 并清空补丁，届时重跑本脚本即可
 #   * ⚠️ 旧版脚本 ad-hoc 重签不带官方 designated requirement，会让 Squirrel 的更新校验
 #     失败（「Could not install the update / code failed to satisfy ...」）。已装好的补丁版
@@ -41,7 +41,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 OFFICIAL="/Applications/DeepSeek Harness.app"
 STAGING="$HOME/Applications/DeepSeek Harness Patched.app"
-BACKUP_DIR="$HOME/Documents/dsh_data/backups"
+BACKUP_DIR="$HOME/dsh_data/backups"
 
 ASAR_REL="Contents/Resources/app.asar"
 

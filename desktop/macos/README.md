@@ -59,8 +59,8 @@ bash desktop/macos/dsh-desktop-install.sh --rollback     # 回到最近一次备
 > **bundle 内部完全不能写**（普通用户 EPERM、`sudo` 也不行、`xattr -d` 也被拒），
 > **但整个 `.app` 可以移进移出**。所以「换位」是唯一可行的单 app 方案。
 >
-> 换位后签名变成 ad-hoc，macOS 可能要求**重新授权**辅助功能 / 屏幕录制 / 完全磁盘访问
-> （TCC 记录跟着签名走）。官方 nightly 更新仍会覆盖 `app.asar` 清空补丁，
+> 换位后签名会变：用自签证书时 DR 稳定，TCC 已授予的权限可继续复用；ad-hoc 时每次都要
+> **重新授权**辅助功能 / 屏幕录制 / 完全磁盘访问（TCC 记录跟着签名走）。官方 nightly 更新仍会覆盖 `app.asar` 清空补丁，
 > 届时重跑一次 `dsh-desktop-install.sh` 即可。
 
 ---
@@ -86,7 +86,7 @@ bash desktop/macos/dsh-desktop-install.sh --rollback     # 回到最近一次备
 | 3/6 打补丁 | `patch -N -F 0 -p1`，**零 fuzz**；产生 `.rej` 即中止 | 中止，**不会**碰目标 app |
 | 4/6 改写 | 只替换这 9 个条目，其余字节原样保留 | 工具内部有键序安全检查，不通过即拒绝改写 |
 | 5/6 校验 | 逐条目比对 + **9 个功能标记核对** | 任一标记未命中 → **放弃写入**，目标 app 保持原样 |
-| 6/6 重签 | ad-hoc 重签（保留 hardened runtime + 原 entitlements + **官方 designated requirement**），去 quarantine | 报错退出（此时 asar 已替换，重跑一次即可） |
+| 6/6 重签 | 优先用自签证书 `DSH Local Code Signing`（DR 稳定 → TCC 授权持久）；无证书时 ad-hoc + 官方 DR。保留 hardened runtime + 原 entitlements，去 quarantine | 报错退出（此时 asar 已替换，重跑一次即可） |
 
 **安全设计**：第 3、5 步任何一环失败，都不会留下「半成品」的 app —— 要么完整可用，要么原样未动。
 
@@ -123,13 +123,37 @@ bash desktop/macos/dsh-desktop-install.sh --rollback     # 回到最近一次备
 
 | 项 | 值 |
 |---|---|
-| 签名方式 | ad-hoc（`--sign -`） |
+| 签名方式 | **优先自签证书 `DSH Local Code Signing`**（见下节，TCC 权限持久）；无证书时回退 ad-hoc（`--sign -`） |
 | 保留 | `--options runtime`（hardened runtime）+ 原 entitlements（4 项：`cs.allow-jit`、`cs.allow-unsigned-executable-memory`、`cs.disable-library-validation`、`device.audio-input`） |
-| 结果 | `flags=0x10002(adhoc,runtime)`、`Signature=adhoc`、`TeamIdentifier=not set` |
+| 结果 | 自签：`Authority=DSH Local Code Signing`、DR = `identifier … and certificate root = H"8288bca…"`；ad-hoc：`Signature=adhoc`、`TeamIdentifier=not set` |
 | **不需要**改 `Info.plist` | Electron 的 `EnableEmbeddedAsarIntegrityValidation` 保险丝实测为 `0`，asar 内容变了不会被拒绝，因此 `ElectronAsarIntegrity` 不必同步 |
 
 > 为什么 ad-hoc 就够：Electron 用该保险丝自行校验 asar 完整性，与 macOS 的代码签名是两套机制。
 > 保险丝关着 → 改完 asar 只要让 macOS 的签名重新生效（ad-hoc 即可）就能跑。
+
+### 签名方式决定 TCC 隐私权限是否持久（2026-11-18）
+
+macOS 的隐私授权（完全磁盘访问 / 文稿 / 桌面 / 下载）把每条记录绑定到 app 的
+**designated requirement（DR）**，每次启动都拿它校验当前进程，匹配才复用已有授权。
+DR 一变，系统就当成全新 app，于是「明明勾了完全磁盘访问还是反复弹窗」。
+
+| 签名方式 | DR 长什么样 | TCC 行为 | 自动更新 |
+|---|---|---|---|
+| **自签证书（推荐）** | `identifier "com.deepseek.dsh" and certificate root = H"<证书哈希>"` | ✅ 稳定，授权一次长期有效，重装补丁也不用重授权 | ❌ Squirrel 拒绝官方包 |
+| ad-hoc + 官方 DR | `anchor apple generic … leaf[subject.OU] = NAN929V4UM` | ❌ ad-hoc 进程满足不了（`codesign -v -R` 实测 `exit=3`），每次启动都判成新 app | ✅ 放行 |
+| ad-hoc 默认 | `cdhash H"<当前二进制>"` | ⚠️ 能匹配，但每次重签就失效 | ❌ 拒绝 |
+
+本机用的是自签证书 **`DSH Local Code Signing`**：证书和私钥在
+`~/Library/Application Support/dsh-codesign/`（`dsh.key` / `dsh.crt`），
+已导入登录钥匙串并设为信任，有效期到 2036-11。脚本会自动检测并使用它，
+没有证书时才回退到 ad-hoc + 官方 DR。
+
+> ⚠️ 证书或私钥丢了就没法复现同一个 DR，已授予的 TCC 权限会再次失效。
+> 备份 `dsh.key` + `dsh.crt` 即可；换机器时导入同一份、再 `add-trusted-cert` 就行。
+>
+> 本机自动更新已禁用（`app-update.yml` 的 url 指向 `127.0.0.1:1`），
+> 所以自签证书不影响任何东西。若以后要恢复自动更新，得换回 ad-hoc + 官方 DR，
+> 代价是权限弹窗重新出现。
 
 ### ⚠️ 自动更新与 designated requirement（2026-11-05 修复）
 
