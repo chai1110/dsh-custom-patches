@@ -20,6 +20,17 @@
 > ```
 >
 > ⭐ **当前基线是 `main` 分支（目标 `0.2.2-rc.1`）** —— 直接 `git clone` 用 `main` 即可，不必 checkout tag。
+>
+> 🚨 **2026-12-14：官方发布大版本 `0.3.0-rc.2`（stable feed，灰度 30%），本机已升级安装。
+> 该版本浏览器侧 bundle 全部改为压缩单行包**（`client-ui-chat/lib/client.js` 21 行、
+> `client-ui-conversation/lib/client.js` 31 行、`api-remotes/lib/client.js` 3 行），
+> **9 个行级补丁中仅 1 个（`api-session-controller/lib/index.js`，未压缩）能套上，其余 8 个全部 hunk 失败**。
+> 功能盘点：`recallHistory`（↑↓ 历史）**官方已原生内置**；`editLastPrompt`（编辑重发）
+> 与 `wholeTurnShadowed`（编辑残留清理）**官方未内置**（全 asar 搜索 0 命中）。
+> 当前本机保持**官方原版干净 asar**（MD5 `c2fc8b6d…`），未套残缺补丁；自动更新已禁
+> （`app-update.yml` → `https://auto-update-disabled.invalid/`）。
+> 编辑功能需按字符串锚点方式重写压缩 bundle 补丁（参考 `wip/0.2.2-rc.2` 的 `tools/rc2-adapt/subst_apply.mjs`），
+> **属进行中的移植任务，未完成时不要发布 `v0.3.0-rc.2`**。
 > ⚠️ **2026-11-12 实测：官方已把 `0.2.2-rc.2` 从 nightly 回滚**（feed 退回 `0.2.2-rc.1`，
 > `releaseDate` 仍是 2026-11-04）。`rc.2` 是灰度 30% 的 nightly，且把浏览器侧 bundle 改成了
 > **压缩单行包**（`client-ui-chat` 15,589 行 → 20 行），行级 diff 补丁失效。
@@ -61,6 +72,7 @@
 
 | 官方版本 | 补丁可用？ | 官方内置「输入历史」？ | 官方内置「编辑重发」？ | 备注 |
 |---|---|---|---|---|
+| **0.3.0-rc.2** | ⚠️ **仅 1/9 可套（进行中）** | ✅ **官方内置** | ❌ 未内置 | 🚨 大版本 + 压缩单行 bundle，行级补丁失效；编辑功能移植进行中。本机保持官方原版 asar，勿发版 |
 | 0.1.0-rc.6 | ✅ 全部可用 | ❌ | ❌ | 最初适配（历史基准） |
 | 0.1.0-rc.7 | ✅ 全部可用（ui 需用 `.rc7` 版） | ❌ | ❌ |  |
 | 0.1.0-rc.8 | ✅ 全部可用（ui 用 `.rc8` 版） | ❌ | ❌ |  |
