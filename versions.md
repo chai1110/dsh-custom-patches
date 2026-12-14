@@ -31,6 +31,13 @@
 > （`app-update.yml` → `https://auto-update-disabled.invalid/`）。
 > 编辑功能需按字符串锚点方式重写压缩 bundle 补丁（参考 `wip/0.2.2-rc.2` 的 `tools/rc2-adapt/subst_apply.mjs`），
 > **属进行中的移植任务，未完成时不要发布 `v0.3.0-rc.2`**。
+>
+> 🍎 **macOS 侧（2026-12-14）走的是另一条路：官方原版 + 恢复自动更新**。
+> 不打残缺补丁（仅 1/9 可套，且任何改 asar 都要重签、会让 Squirrel 拒绝官方包），
+> `app-update.yml` 保持官方值（`feeds/mac-arm64/`、`channel: stable`），官方发版可直接装上。
+> 代价：`editLastPrompt`（编辑重发）暂时缺失；`recallHistory`（↑↓ 历史）由官方内置，不受影响。
+> 依据用户明确要求：**优先不错过大版本，不为补丁功能禁用更新**。
+> 本机已验证：`0.3.0-rc.2` + 官方 Developer ID 签名 + `codesign --verify` exit=0。
 > ⚠️ **2026-11-12 实测：官方已把 `0.2.2-rc.2` 从 nightly 回滚**（feed 退回 `0.2.2-rc.1`，
 > `releaseDate` 仍是 2026-11-04）。`rc.2` 是灰度 30% 的 nightly，且把浏览器侧 bundle 改成了
 > **压缩单行包**（`client-ui-chat` 15,589 行 → 20 行），行级 diff 补丁失效。
